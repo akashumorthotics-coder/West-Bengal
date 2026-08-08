@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Sales Performance Dashboard - West Bengal</title>
+<title>Sales Performance Dashboard</title>
 <style>
   :root{
     --white:#ffffff;
@@ -225,11 +225,6 @@
 
   /* Multi-select state filter dropdown */
   .ms-wrap{ position:relative; }
-  .ms-locked-badge{
-    padding:9px 14px; border-radius:8px; border:1px solid var(--blue);
-    background:var(--blue-light); color:var(--blue-dark); font-size:13px; font-weight:700;
-    display:inline-flex; align-items:center; gap:6px; white-space:nowrap; cursor:default;
-  }
   .ms-toggle{
     padding:9px 14px;
     border-radius:8px;
@@ -535,7 +530,7 @@
 <div class="login-overlay" id="loginOverlay">
   <div class="login-box">
     <div class="login-logo">📈</div>
-    <h2>Sales MIS — West Bengal</h2>
+    <h2>Sales MIS — Master</h2>
     <p class="login-sub">Enter your credentials to continue</p>
     <form id="loginForm" autocomplete="off">
       <label class="login-label">User ID</label>
@@ -567,7 +562,7 @@
 <div class="sidebar">
   <div class="sidebar-header">
     <h1>📈 Sales MIS</h1>
-    <p>UM Orthotics · 🔒 West Bengal</p>
+    <p>UM Orthotics</p>
   </div>
   <div class="nav">
     <div class="nav-item active" data-tab="exec">
@@ -928,11 +923,31 @@
 
 <script>
 /* ============ LOGIN GATE ============ */
-const LOGIN_ID = "Sudipta";
-const LOGIN_PASSWORD = "1234";
-const LOGIN_SESSION_KEY = "salesMisWestBengalAuthed";
+const USERS = [
+  { id: "Sudipta", password: "1234", defaultState: "West Bengal" }
+];
+const LOCKED_STATE = "West Bengal"; // this dashboard is permanently locked to this state
+const LOGIN_SESSION_KEY = "salesMisMasterAuthed";
+const LOGIN_USER_KEY = "salesMisMasterUser";
 
 let dashboardUnlocked = false;
+let loggedInUser = null;
+let dashboardDefaultStateApplied = false;
+
+/* Disable the STATE dropdowns (exec/primary/secondary/beatwiseState) so the
+   locked state (West Bengal) can't be changed — Month filters remain usable. */
+function lockStateFilterControls(){
+  ['exec','primary','secondary','beatwiseState'].forEach(key => {
+    const toggleBtn = document.getElementById('msToggle-' + key);
+    if(toggleBtn){
+      toggleBtn.disabled = true;
+      toggleBtn.style.opacity = '0.6';
+      toggleBtn.style.cursor = 'not-allowed';
+      toggleBtn.title = 'State locked to ' + LOCKED_STATE;
+      toggleBtn.onclick = (e) => { e.stopPropagation(); };
+    }
+  });
+}
 function unlockDashboard(){
   if(dashboardUnlocked) return;
   dashboardUnlocked = true;
@@ -951,10 +966,6 @@ const TAB_PARTY_WISE   = "Party -Wise Primary";           // A=Party, C=Sale, D=
 const TAB_SECONDARY    = "Secondary & Tertiary Sale";     // A=State, B=User, D=Target, E=Ach.
 const TAB_REPORT       = "Report";                        // D=User, G=Beat, I=State, N=Sale Amount
 const REFRESH_INTERVAL_MS = 2 * 60 * 60 * 1000; // auto-refresh every 2 hours
-
-// This is a state-restricted copy. Only data for these states loads into the dashboard;
-// the state filter UI is locked/hidden so it cannot be changed to view other states.
-const RESTRICTED_STATES = ["West Bengal"];
 
 let _jsonpCounter = 0;
 
@@ -1019,7 +1030,12 @@ function fmtNum(n){
 
 function pctClass(pct){ return pct >= 90 ? 'green' : pct >= 60 ? 'amber' : 'red'; }
 
-function inFilter(value, selectedArr){ return !selectedArr || selectedArr.length === 0 || selectedArr.includes(value); }
+function normFilterVal(v){ return (v == null ? '' : v.toString()).replace(/\s+/g, ' ').trim().toUpperCase(); }
+function inFilter(value, selectedArr){
+  if(!selectedArr || selectedArr.length === 0) return true;
+  const nv = normFilterVal(value);
+  return selectedArr.some(s => normFilterVal(s) === nv);
+}
 
 function parseGvizDate(raw){
   if(typeof raw === 'string'){
@@ -1185,7 +1201,14 @@ async function loadAllData(){
         tenure: (r[sHIdx] || '').toString().trim(),
         month: (r[sCIdx] || '').toString().trim()
       }))
-      .filter(r => r.state && r.state.toUpperCase() !== 'STATE' && r.user && r.user.toUpperCase() !== 'USER');
+      .filter(r => {
+        const st = r.state.toUpperCase(), us = r.user.toUpperCase(), mo = r.month.toUpperCase();
+        if(!r.state || !r.user) return false;
+        if(['STATE','REGION'].includes(st)) return false;
+        if(['USER','FIELD USER'].includes(us)) return false;
+        if(mo === 'MONTH') return false;
+        return true;
+      });
 
     const rDIdx = colLetterToIndex('D'), rGIdx = colLetterToIndex('G'), rIIdx = colLetterToIndex('I'), rNIdx = colLetterToIndex('N'), rJIdx = colLetterToIndex('J'), rRIdx = colLetterToIndex('R'), rMIdx = colLetterToIndex('M'), rSIdx = colLetterToIndex('S');
     beatWiseData = rep.rows
@@ -1201,15 +1224,13 @@ async function loadAllData(){
       }))
       .filter(r => r.beat && r.beat.toUpperCase() !== 'BEAT' && r.state && r.state.toUpperCase() !== 'STATE');
 
-    // Apply state restriction (locked copy) - scope every dataset down to allowed states only
-    if(RESTRICTED_STATES.length > 0){
-      targetVsAchData = targetVsAchData.filter(r => RESTRICTED_STATES.includes(r.state));
-      partyWiseData = partyWiseData.filter(r => RESTRICTED_STATES.includes(r.state));
-      secondaryData = secondaryData.filter(r => RESTRICTED_STATES.includes(r.state));
-      beatWiseData = beatWiseData.filter(r => RESTRICTED_STATES.includes(r.state));
-    }
-
+    // This dashboard is permanently locked to LOCKED_STATE — reapplied on every data refresh.
+    stateFilters.exec = [LOCKED_STATE];
+    stateFilters.primary = [LOCKED_STATE];
+    stateFilters.secondary = [LOCKED_STATE];
+    stateFilters.beatwiseState = [LOCKED_STATE];
     populateStateFilters();
+    lockStateFilterControls();
     renderExecutive(stateFilters.exec || []);
     renderPrimaryTable(stateFilters.primary || []);
     renderSecondaryTable(stateFilters.secondary || []);
@@ -1248,55 +1269,35 @@ async function loadAllData(){
 }
 
 function populateStateFilters(){
-  // Restricted (state-locked) copy: skip the interactive state multi-select entirely,
-  // pin the filter to the allowed state(s), and show a locked badge instead.
-  // Month filters remain fully interactive.
-  if(RESTRICTED_STATES.length > 0){
-    ['exec','primary','secondary','beatwiseState'].forEach(key => {
-      stateFilters[key] = [...RESTRICTED_STATES];
-      lockStateFilterUI(key);
-    });
-    const users = Array.from(new Set(beatWiseData.map(r => r.user))).filter(Boolean).sort();
-    buildMultiSelect('beatwiseUser', users, () => renderBeatWise());
-  } else {
-    const statesPrimary = Array.from(new Set(targetVsAchData.map(r => r.state))).sort();
-    const statesSecondary = Array.from(new Set(secondaryData.map(r => r.state))).sort();
-    const allStates = Array.from(new Set([...statesPrimary, ...statesSecondary])).sort();
+  const statesPrimary = Array.from(new Set(targetVsAchData.map(r => r.state))).sort();
+  const statesSecondary = Array.from(new Set(secondaryData.map(r => r.state))).sort();
+  const allStates = Array.from(new Set([...statesPrimary, ...statesSecondary])).sort();
 
-    buildMultiSelect('exec', allStates.length ? allStates : statesPrimary, renderExecutive);
-    buildMultiSelect('primary', statesPrimary.length ? statesPrimary : allStates, renderPrimaryTable);
-    buildMultiSelect('secondary', statesSecondary.length ? statesSecondary : allStates, renderSecondaryTable);
+  buildMultiSelect('exec', allStates.length ? allStates : statesPrimary, renderExecutive);
+  buildMultiSelect('primary', statesPrimary.length ? statesPrimary : allStates, renderPrimaryTable);
+  buildMultiSelect('secondary', statesSecondary.length ? statesSecondary : allStates, renderSecondaryTable);
 
-    const statesBeat = Array.from(new Set(beatWiseData.map(r => r.state))).sort();
-    buildMultiSelect('beatwiseState', statesBeat, (selStates) => {
-      rebuildBeatUserFilter(selStates);
-      renderBeatWise();
-    });
-    rebuildBeatUserFilter(stateFilters.beatwiseState || []);
-  }
+  const statesBeat = Array.from(new Set(beatWiseData.map(r => r.state))).sort();
+  buildMultiSelect('beatwiseState', statesBeat, (selStates) => {
+    rebuildBeatUserFilter(selStates);
+    renderBeatWise();
+  });
+  rebuildBeatUserFilter(stateFilters.beatwiseState || []);
 
-  // Month filters — each tab pulls month options from its own source sheet (interactive regardless of state lock)
+  // Month filters — each tab pulls month options from its own source sheet
   const monthsPrimary = Array.from(new Set(targetVsAchData.map(r => r.month))).filter(Boolean).sort(sortMonthStrings);
   const monthsPartyWise = Array.from(new Set(partyWiseData.map(r => r.month))).filter(Boolean).sort(sortMonthStrings);
   const monthsSecondary = Array.from(new Set(secondaryData.map(r => r.month))).filter(Boolean).sort(sortMonthStrings);
   const monthsBeat = Array.from(new Set(beatWiseData.map(r => r.month))).filter(Boolean).sort(sortMonthStrings);
   const monthsExec = Array.from(new Set([...monthsPrimary, ...monthsSecondary])).sort(sortMonthStrings);
 
-  buildMultiSelect('execMonth', monthsExec, renderExecutive, 'Months');
-  buildMultiSelect('primaryMonth', monthsPartyWise.length ? monthsPartyWise : monthsPrimary, renderPrimaryTable, 'Months');
-  buildMultiSelect('secondaryMonth', monthsSecondary, renderSecondaryTable, 'Months');
+  buildMultiSelect('execMonth', monthsExec, () => renderExecutive(stateFilters.exec || []), 'Months');
+  buildMultiSelect('primaryMonth', monthsPartyWise.length ? monthsPartyWise : monthsPrimary, () => renderPrimaryTable(stateFilters.primary || []), 'Months');
+  buildMultiSelect('secondaryMonth', monthsSecondary, () => renderSecondaryTable(stateFilters.secondary || []), 'Months');
   buildMultiSelect('beatwiseMonth', monthsBeat, (selMonths) => {
     rebuildBeatUserFilter(stateFilters.beatwiseState || []);
     renderBeatWise();
   }, 'Months');
-}
-
-/* Replace an interactive state multi-select with a static, non-editable locked badge */
-function lockStateFilterUI(key){
-  const wrap = document.getElementById('msWrap-' + key);
-  if(!wrap) return;
-  const label = RESTRICTED_STATES.join(', ');
-  wrap.innerHTML = `<div class="ms-locked-badge" title="This dashboard is locked to ${label}">🔒 ${label}</div>`;
 }
 
 /* Sort "Jul-26" / "July 2026" style month strings chronologically where possible, else alphabetically */
@@ -2147,6 +2148,8 @@ document.getElementById('refreshBtn').addEventListener('click', loadAllData);
 /* ============ LOGIN GATE: INIT ============ */
 // Already logged in earlier this browser session? Skip the login screen.
 if(sessionStorage.getItem(LOGIN_SESSION_KEY) === 'yes'){
+  const savedUserId = sessionStorage.getItem(LOGIN_USER_KEY);
+  loggedInUser = USERS.find(u => u.id === savedUserId) || null;
   unlockDashboard();
 }
 
@@ -2156,8 +2159,11 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   const pass = document.getElementById('loginPass').value;
   const errorBox = document.getElementById('loginError');
 
-  if(id === LOGIN_ID && pass === LOGIN_PASSWORD){
+  const matchedUser = USERS.find(u => u.id === id && u.password === pass);
+  if(matchedUser){
+    loggedInUser = matchedUser;
     sessionStorage.setItem(LOGIN_SESSION_KEY, 'yes');
+    sessionStorage.setItem(LOGIN_USER_KEY, matchedUser.id);
     errorBox.style.display = 'none';
     unlockDashboard();
   } else {
